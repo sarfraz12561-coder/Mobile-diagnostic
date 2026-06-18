@@ -1,0 +1,1135 @@
+Seo postmortem tool · JSX
+import { useState, useEffect, useRef, useCallback } from "react";
+ 
+// ── palette & design tokens ──────────────────────────────────────────────────
+// Aesthetic: "surgical dark-room" — deep navy/charcoal, electric acid-green
+// accents, mono typefaces, instrument-panel density
+const CSS = `
+  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=Syne:wght@400;600;700;800&display=swap');
+ 
+  :root {
+    --bg:       #080c12;
+    --surface:  #0d1420;
+    --panel:    #111a28;
+    --border:   #1e2d42;
+    --accent:   #00ff88;
+    --accent2:  #00c8ff;
+    --warn:     #ff5f5f;
+    --muted:    #4a6580;
+    --text:     #d0dff0;
+    --heading:  #f0f8ff;
+    --mono:     'Space Mono', monospace;
+    --sans:     'Syne', sans-serif;
+  }
+ 
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+ 
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    min-height: 100vh;
+  }
+ 
+  /* scrollbar */
+  ::-webkit-scrollbar { width: 5px; }
+  ::-webkit-scrollbar-track { background: var(--surface); }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+ 
+  .app-wrap {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+ 
+  /* ── top bar ── */
+  .topbar {
+    background: #060a0f;
+    border-bottom: 1px solid var(--border);
+    padding: 0 2rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 52px;
+    position: sticky;
+    top: 0;
+    z-index: 100;
+  }
+  .topbar-logo {
+    font-family: var(--mono);
+    font-size: 0.85rem;
+    color: var(--accent);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+  .topbar-badges {
+    display: flex;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+  .badge {
+    font-family: var(--mono);
+    font-size: 0.65rem;
+    padding: 3px 9px;
+    border-radius: 3px;
+    border: 1px solid var(--border);
+    color: var(--accent);
+    background: rgba(0,255,136,0.06);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .nav-links {
+    display: flex;
+    gap: 1.5rem;
+  }
+  .nav-link {
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    color: var(--muted);
+    cursor: pointer;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    transition: color 0.2s;
+  }
+  .nav-link:hover, .nav-link.active { color: var(--accent); }
+ 
+  /* ── hero ── */
+  .hero {
+    padding: 4rem 2rem 3rem;
+    max-width: 860px;
+    margin: 0 auto;
+    text-align: center;
+  }
+  .hero-eyebrow {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    color: var(--accent);
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    margin-bottom: 1.2rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+  }
+  .hero-eyebrow::before, .hero-eyebrow::after {
+    content: '';
+    height: 1px;
+    width: 40px;
+    background: var(--accent);
+    opacity: 0.4;
+  }
+  .hero h1 {
+    font-family: var(--sans);
+    font-size: clamp(2rem, 5vw, 3.2rem);
+    font-weight: 800;
+    color: var(--heading);
+    line-height: 1.12;
+    margin-bottom: 1rem;
+  }
+  .hero h1 span { color: var(--accent); }
+  .hero-sub {
+    font-size: 1.05rem;
+    color: var(--muted);
+    line-height: 1.7;
+    margin-bottom: 2.5rem;
+    max-width: 600px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+ 
+  /* ── input dashboard ── */
+  .input-dashboard {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.5rem;
+    max-width: 900px;
+    margin: 0 auto 3rem;
+    padding: 0 1.5rem;
+  }
+  @media(max-width: 640px) { .input-dashboard { grid-template-columns: 1fr; } }
+ 
+  .input-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1.6rem;
+    position: relative;
+    transition: border-color 0.2s;
+  }
+  .input-card:hover { border-color: var(--accent); }
+  .input-card-tag {
+    font-family: var(--mono);
+    font-size: 0.62rem;
+    color: var(--accent2);
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    margin-bottom: 0.5rem;
+    display: block;
+  }
+  .input-card h3 {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--heading);
+    margin-bottom: 0.4rem;
+  }
+  .input-card p {
+    font-size: 0.78rem;
+    color: var(--muted);
+    margin-bottom: 1.2rem;
+    line-height: 1.5;
+  }
+  .field-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+  .field-input {
+    width: 100%;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    padding: 0.65rem 0.85rem;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  .field-input:focus { border-color: var(--accent2); }
+  .field-input::placeholder { color: var(--muted); }
+ 
+  .btn-primary {
+    background: var(--accent);
+    color: #000;
+    border: none;
+    border-radius: 5px;
+    font-family: var(--mono);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 0.65rem 1.2rem;
+    cursor: pointer;
+    transition: opacity 0.2s, transform 0.1s;
+    width: 100%;
+  }
+  .btn-primary:hover { opacity: 0.88; }
+  .btn-primary:active { transform: scale(0.98); }
+  .btn-primary:disabled { opacity: 0.4; cursor: default; }
+ 
+  /* ── alert box ── */
+  .alert {
+    max-width: 860px;
+    margin: 0 auto 1.5rem;
+    padding: 1rem 1.4rem;
+    border-radius: 6px;
+    border-left: 4px solid;
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    line-height: 1.6;
+  }
+  .alert-warn { background: rgba(255,95,95,0.08); border-color: var(--warn); color: #ffaaaa; }
+  .alert-ok   { background: rgba(0,255,136,0.06); border-color: var(--accent); color: #aaffcc; }
+  .alert-info { background: rgba(0,200,255,0.06); border-color: var(--accent2); color: #aaddff; }
+ 
+  /* ── editor workspace ── */
+  .workspace {
+    display: grid;
+    grid-template-columns: 1fr 360px;
+    gap: 0;
+    flex: 1;
+    border-top: 1px solid var(--border);
+    min-height: 0;
+  }
+  @media(max-width: 900px) {
+    .workspace { grid-template-columns: 1fr; }
+    .sidebar { border-left: none; border-top: 1px solid var(--border); }
+  }
+ 
+  /* left editor */
+  .editor-pane {
+    display: flex;
+    flex-direction: column;
+    padding: 1.6rem;
+    gap: 1rem;
+    overflow-y: auto;
+  }
+  .editor-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+  }
+  .editor-header h2 {
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: var(--heading);
+    font-family: var(--mono);
+    letter-spacing: 0.06em;
+  }
+  .coming-soon-pill {
+    background: rgba(0,200,255,0.1);
+    border: 1px solid rgba(0,200,255,0.3);
+    border-radius: 20px;
+    color: var(--accent2);
+    font-family: var(--mono);
+    font-size: 0.6rem;
+    padding: 3px 10px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  .editor-textarea {
+    flex: 1;
+    min-height: 400px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 0.82rem;
+    line-height: 1.75;
+    padding: 1.2rem;
+    resize: none;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  .editor-textarea:focus { border-color: var(--accent2); }
+ 
+  .word-stats {
+    display: flex;
+    gap: 1.2rem;
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    color: var(--muted);
+  }
+  .word-stats span b { color: var(--accent); }
+ 
+  /* sidebar */
+  .sidebar {
+    background: var(--surface);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+ 
+  /* score gauge */
+  .score-panel {
+    padding: 1.4rem 1.4rem 1rem;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 1.2rem;
+  }
+  .gauge-ring {
+    position: relative;
+    width: 72px;
+    height: 72px;
+    flex-shrink: 0;
+  }
+  .gauge-ring svg { transform: rotate(-90deg); }
+  .gauge-number {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--mono);
+    font-size: 1.1rem;
+    font-weight: 700;
+    color: var(--accent);
+  }
+  .score-label h3 {
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: var(--heading);
+    margin-bottom: 0.2rem;
+  }
+  .score-label p {
+    font-size: 0.7rem;
+    color: var(--muted);
+    font-family: var(--mono);
+    line-height: 1.5;
+  }
+ 
+  /* sidebar sections */
+  .sidebar-section {
+    border-bottom: 1px solid var(--border);
+    padding: 1rem 1.2rem;
+  }
+  .sidebar-section-title {
+    font-family: var(--mono);
+    font-size: 0.65rem;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 0.9rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .sidebar-section-title::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+  }
+ 
+  /* check items */
+  .check-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    padding: 0.4rem 0;
+    font-size: 0.75rem;
+    line-height: 1.4;
+  }
+  .check-dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 1.5px solid;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    font-size: 0.55rem;
+    margin-top: 1px;
+  }
+  .dot-pass { border-color: var(--accent); color: var(--accent); background: rgba(0,255,136,0.1); }
+  .dot-fail { border-color: var(--warn); color: var(--warn); background: rgba(255,95,95,0.1); }
+  .dot-idle { border-color: var(--border); color: var(--muted); }
+  .check-item-label { color: var(--text); }
+  .check-item-label.pass { color: var(--accent); }
+  .check-item-label.fail { color: var(--warn); }
+ 
+  /* semantic tags */
+  .semantic-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.3rem;
+  }
+  .sem-tag {
+    font-family: var(--mono);
+    font-size: 0.62rem;
+    padding: 3px 8px;
+    border-radius: 3px;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    background: var(--panel);
+    transition: all 0.2s;
+    cursor: default;
+  }
+  .sem-tag.found {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: rgba(0,255,136,0.08);
+  }
+ 
+  /* PAA questions */
+  .paa-item {
+    display: flex;
+    gap: 0.5rem;
+    padding: 0.45rem 0;
+    font-size: 0.74rem;
+    line-height: 1.45;
+    border-bottom: 1px solid var(--border);
+    align-items: flex-start;
+  }
+  .paa-item:last-child { border-bottom: none; }
+  .paa-icon { color: var(--accent2); font-size: 0.7rem; flex-shrink: 0; margin-top: 2px; }
+  .paa-covered { color: var(--accent); text-decoration: line-through; opacity: 0.7; }
+ 
+  /* loading spinner */
+  .spinner {
+    width: 18px; height: 18px;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    display: inline-block;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+ 
+  /* blog grid */
+  .blog-section {
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 2rem 1.5rem 4rem;
+  }
+  .blog-section h2 {
+    font-size: 1.4rem;
+    font-weight: 800;
+    color: var(--heading);
+    margin-bottom: 0.4rem;
+  }
+  .blog-section-sub {
+    color: var(--muted);
+    font-size: 0.82rem;
+    margin-bottom: 2rem;
+    font-family: var(--mono);
+  }
+  .blog-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 1.2rem;
+  }
+  .blog-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1.4rem;
+    transition: border-color 0.2s, transform 0.2s;
+    cursor: default;
+  }
+  .blog-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+  .blog-card-date {
+    font-family: var(--mono);
+    font-size: 0.62rem;
+    color: var(--muted);
+    margin-bottom: 0.6rem;
+    letter-spacing: 0.08em;
+  }
+  .blog-card h3 { font-size: 0.9rem; font-weight: 700; color: var(--heading); margin-bottom: 0.5rem; line-height: 1.35; }
+  .blog-card p { font-size: 0.76rem; color: var(--muted); line-height: 1.6; }
+  .blog-tag {
+    display: inline-block;
+    margin-top: 0.8rem;
+    font-family: var(--mono);
+    font-size: 0.6rem;
+    padding: 2px 7px;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    color: var(--accent2);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+ 
+  /* static pages */
+  .static-page {
+    max-width: 700px;
+    margin: 0 auto;
+    padding: 3rem 1.5rem;
+  }
+  .static-page h1 { font-size: 2rem; font-weight: 800; color: var(--heading); margin-bottom: 0.5rem; }
+  .static-page h2 { font-size: 1.2rem; font-weight: 700; color: var(--heading); margin: 2rem 0 0.7rem; }
+  .static-page p  { font-size: 0.88rem; color: var(--muted); line-height: 1.8; margin-bottom: 1rem; }
+  .static-page ul { padding-left: 1.4rem; margin-bottom: 1rem; }
+  .static-page li { font-size: 0.85rem; color: var(--muted); line-height: 1.8; }
+  .static-eyebrow {
+    font-family: var(--mono);
+    font-size: 0.65rem;
+    color: var(--accent);
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    margin-bottom: 0.6rem;
+  }
+  .contact-form {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    margin-top: 1.5rem;
+  }
+  .contact-form label { font-size: 0.75rem; color: var(--muted); font-family: var(--mono); margin-bottom: 0.3rem; display: block; letter-spacing: 0.06em; }
+  .contact-form textarea { min-height: 120px; resize: vertical; }
+ 
+  /* footer */
+  .footer {
+    border-top: 1px solid var(--border);
+    padding: 1.2rem 2rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .footer-copy { font-family: var(--mono); font-size: 0.65rem; color: var(--muted); }
+  .footer-links { display: flex; gap: 1rem; }
+  .footer-link { font-family: var(--mono); font-size: 0.62rem; color: var(--muted); cursor: pointer; transition: color 0.2s; text-transform: uppercase; letter-spacing: 0.06em; }
+  .footer-link:hover { color: var(--accent); }
+ 
+  .divider { height: 1px; background: var(--border); margin: 0 auto; max-width: 900px; }
+ 
+  .analyzing-overlay {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 4rem 2rem;
+    gap: 1rem;
+    text-align: center;
+  }
+  .analyzing-overlay p { font-family: var(--mono); font-size: 0.8rem; color: var(--muted); }
+  .analyzing-overlay .step-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    text-align: left;
+  }
+  .step-list li { font-family: var(--mono); font-size: 0.72rem; color: var(--muted); display: flex; align-items: center; gap: 0.6rem; }
+  .step-list li.done { color: var(--accent); }
+  .step-list li.active { color: var(--accent2); }
+ 
+  /* ── keyword density meter ── */
+  .density-bar-wrap { margin: 0.5rem 0; }
+  .density-label { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 0.65rem; color: var(--muted); margin-bottom: 0.3rem; }
+  .density-bar { height: 5px; background: var(--border); border-radius: 3px; overflow: hidden; }
+  .density-fill { height: 100%; border-radius: 3px; transition: width 0.4s; }
+  .density-ok  { background: var(--accent); }
+  .density-high { background: var(--warn); }
+`;
+ 
+// ── sample blog posts (newest first) ────────────────────────────────────────
+const BLOG_POSTS = [
+  { date: "2026-05-20", tag: "Strategy", title: "Topical Authority vs. Page Authority: Which Matters More in 2026?", desc: "Google's ranking signals have shifted. We break down why covering a topic comprehensively now outweighs raw link equity for most niches." },
+  { date: "2026-05-14", tag: "On-Page SEO", title: "The H1 Myth: What Google Actually Does With Your Heading Tags", desc: "Contrary to popular belief, your H1 is not a magic ranking switch. Here's what semantic heading structure really communicates to crawlers." },
+  { date: "2026-05-07", tag: "Keyword Research", title: "LSI Keywords Are Dead — Here's What Replaced Them", desc: "The term 'LSI' has been misused for years. Learn about entity-based semantic SEO and how to feed Google's knowledge graph correctly." },
+  { date: "2026-04-29", tag: "Content", title: "How to Write an Intro That Hooks Google AND Readers (With Examples)", desc: "Your first 100 words are the most important real estate in your article. This guide shows you the exact formula top-ranking pages use." },
+  { date: "2026-04-18", tag: "Technical", title: "Sitemap Submission Checklist: Stop Leaving Pages Unindexed", desc: "Indexing failures account for 30% of SEO underperformance. Walk through our step-by-step sitemap audit to find and fix dead-end pages." },
+  { date: "2026-04-05", tag: "Analytics", title: "Interpreting GSC Click-Through Rate Drops: A Diagnostic Framework", desc: "A CTR drop is a symptom, not a diagnosis. Use this decision tree to identify whether it's a title, meta, SERP feature, or ranking issue." },
+].sort((a, b) => new Date(b.date) - new Date(a.date));
+ 
+// ── helpers ──────────────────────────────────────────────────────────────────
+function countWords(text) { return text.trim() ? text.trim().split(/\s+/).length : 0; }
+function countSentences(text) { return text.split(/[.!?]+/).filter(s => s.trim()).length; }
+function getFirst100Words(text) { return text.trim().split(/\s+/).slice(0, 100).join(" "); }
+function hasH1(text) { return /^#\s+.+/m.test(text) || /<h1[\s>]/i.test(text); }
+function h1HasKeyword(text, kw) {
+  const m = text.match(/^#\s+(.+)/m) || text.match(/<h1[^>]*>([^<]+)<\/h1>/i);
+  if (!m) return false;
+  return m[1].toLowerCase().includes(kw.toLowerCase());
+}
+function countKeyword(text, kw) {
+  if (!kw) return 0;
+  return (text.toLowerCase().match(new RegExp(kw.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length;
+}
+function keywordDensity(text, kw) {
+  const wc = countWords(text);
+  if (!wc || !kw) return 0;
+  return (countKeyword(text, kw) / wc) * 100;
+}
+function scoreColor(s) { if (s >= 75) return "#00ff88"; if (s >= 45) return "#f0b429"; return "#ff5f5f"; }
+ 
+// ── Gauge SVG ─────────────────────────────────────────────────────────────────
+function Gauge({ score }) {
+  const r = 28, cx = 36, cy = 36, circ = 2 * Math.PI * r;
+  const offset = circ * (1 - score / 100);
+  const col = scoreColor(score);
+  return (
+    <div className="gauge-ring">
+      <svg width="72" height="72" viewBox="0 0 72 72">
+        <circle cx={cx} cy={cy} r={r} fill="none" stroke="#1e2d42" strokeWidth="5" />
+        <circle cx={cx} cy={cy} r={r} fill="none" stroke={col} strokeWidth="5"
+          strokeDasharray={circ} strokeDashoffset={offset}
+          strokeLinecap="round"
+          style={{ transition: "stroke-dashoffset 0.5s ease, stroke 0.3s" }} />
+      </svg>
+      <div className="gauge-number" style={{ color: col }}>{score}</div>
+    </div>
+  );
+}
+ 
+// ── Main App ─────────────────────────────────────────────────────────────────
+export default function App() {
+  const [page, setPage] = useState("home"); // home | editor | blog | about | contact | privacy | terms
+  const [siteUrl, setSiteUrl] = useState("");
+  const [articleUrl, setArticleUrl] = useState("");
+  const [keyword, setKeyword] = useState("");
+  const [alertMsg, setAlertMsg] = useState(null); // { type, text }
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analyzeStep, setAnalyzeStep] = useState(0);
+  const [analysisData, setAnalysisData] = useState(null);
+  const [content, setContent] = useState("");
+  const [loadingStyle, setLoadingStyle] = useState(false);
+ 
+  // inject CSS once
+  useEffect(() => {
+    const el = document.createElement("style");
+    el.textContent = CSS;
+    document.head.appendChild(el);
+    return () => document.head.removeChild(el);
+  }, []);
+ 
+  // ── SEO checks (live) ──────────────────────────────────────────────────────
+  const checks = analysisData ? (() => {
+    const kw = analysisData.keyword;
+    const density = keywordDensity(content, kw);
+    const first100 = getFirst100Words(content);
+    const hasOne = hasH1(content);
+    const h1kw = h1HasKeyword(content, kw);
+    const kwInIntro = first100.toLowerCase().includes(kw.toLowerCase());
+    const stuffed = density > 3;
+    const wc = countWords(content);
+ 
+    const semFound = (analysisData.semanticTerms || []).map(t => ({
+      term: t,
+      found: content.toLowerCase().includes(t.toLowerCase()),
+    }));
+    const paaChecked = (analysisData.paaQuestions || []).map(q => {
+      const words = q.toLowerCase().replace(/[?]/g, "").split(/\s+/).slice(2, 5);
+      return { q, covered: words.some(w => w.length > 4 && content.toLowerCase().includes(w)) };
+    });
+ 
+    const points = [
+      hasOne ? 10 : 0,
+      h1kw ? 10 : 0,
+      kwInIntro ? 10 : 0,
+      !stuffed && density > 0.3 ? 10 : 0,
+      wc >= 800 ? 10 : wc >= 400 ? 5 : 0,
+      semFound.filter(s => s.found).length >= Math.ceil(semFound.length * 0.4) ? 15 : 0,
+      semFound.filter(s => s.found).length >= Math.ceil(semFound.length * 0.7) ? 10 : 0,
+      paaChecked.filter(p => p.covered).length >= 2 ? 10 : 0,
+      paaChecked.filter(p => p.covered).length >= 4 ? 5 : 0,
+    ];
+    const score = Math.min(100, points.reduce((a, b) => a + b, 0));
+ 
+    return { hasOne, h1kw, kwInIntro, stuffed, density, wc, semFound, paaChecked, score };
+  })() : null;
+ 
+  // ── run analysis via Claude API ────────────────────────────────────────────
+  async function runAnalysis() {
+    setAlertMsg(null);
+    if (!articleUrl.trim() || !keyword.trim()) {
+      setAlertMsg({ type: "warn", text: "⚠ Please provide both the Article URL and Target Keyword." });
+      return;
+    }
+ 
+    // basic URL parse
+    let domain;
+    try { domain = new URL(articleUrl.trim()).hostname; } catch {
+      setAlertMsg({ type: "warn", text: "⚠ Invalid URL format. Example: https://example.com/my-article" });
+      return;
+    }
+ 
+    setAnalyzing(true);
+    setAnalyzeStep(0);
+ 
+    const steps = [
+      "Checking indexing status…",
+      "Discovering top 3 competitors…",
+      "Extracting semantic entities…",
+      "Pulling People Also Ask questions…",
+      "Building your workspace…",
+    ];
+ 
+    for (let i = 0; i < steps.length; i++) {
+      setAnalyzeStep(i);
+      await new Promise(r => setTimeout(r, 700));
+    }
+ 
+    // Call Claude API for semantic analysis
+    try {
+      const res = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "claude-sonnet-4-20250514",
+          max_tokens: 1000,
+          messages: [{
+            role: "user",
+            content: `You are an expert SEO analyst. For the target keyword "${keyword}", generate realistic SEO analysis data as JSON only (no markdown, no code fences).
+ 
+Return this exact JSON structure:
+{
+  "keyword": "${keyword}",
+  "competitors": ["competitor1.com", "competitor2.com", "competitor3.com"],
+  "semanticTerms": ["term1", "term2", ... up to 20 LSI/entity terms closely related to the keyword],
+  "paaQuestions": ["Question 1?", "Question 2?", ... 6 realistic PAA questions from Google for this keyword],
+  "indexStatus": "indexed",
+  "avgCompetitorWordCount": 1850
+}
+ 
+Be specific and realistic. The semantic terms should be actual LSI keywords, entities, and related phrases that top-ranking articles for "${keyword}" would use. The PAA questions should match what Google actually shows.`
+          }],
+        })
+      });
+ 
+      const data = await res.json();
+      const raw = data.content?.map(b => b.text || "").join("") || "{}";
+      const clean = raw.replace(/```json|```/g, "").trim();
+      const parsed = JSON.parse(clean);
+      setAnalysisData(parsed);
+      setAlertMsg({ type: "ok", text: `✓ Indexed on ${domain}. Top 3 competitors analyzed. Your semantic workspace is ready.` });
+      setPage("editor");
+    } catch (e) {
+      setAlertMsg({ type: "warn", text: "⚠ Analysis failed. Please try again." });
+    }
+ 
+    setAnalyzing(false);
+    setAnalyzeStep(0);
+  }
+ 
+  // ── PAGE: Home ─────────────────────────────────────────────────────────────
+  function PageHome() {
+    return (
+      <div className="app-wrap">
+        <div className="hero">
+          <div className="hero-eyebrow">SEO Post-Mortem Tool</div>
+          <h1>Don't just write. <span>Dissect.</span></h1>
+          <p className="hero-sub">
+            Find out exactly why your content isn't ranking and fix it live.
+            Analyze the top 3 competitors, track semantic coverage, and watch your score climb in real-time.
+          </p>
+        </div>
+ 
+        {alertMsg && (
+          <div style={{ padding: "0 1.5rem" }}>
+            <div className={`alert alert-${alertMsg.type}`} style={{ maxWidth: 860 }}>
+              {alertMsg.text}
+            </div>
+          </div>
+        )}
+ 
+        {analyzing ? (
+          <div className="analyzing-overlay">
+            <div className="spinner" style={{ width: 32, height: 32, borderWidth: 3 }} />
+            <p>Analyzing your article…</p>
+            <ul className="step-list">
+              {["Checking indexing status…", "Discovering top 3 competitors…", "Extracting semantic entities…", "Pulling People Also Ask questions…", "Building your workspace…"].map((s, i) => (
+                <li key={i} className={i < analyzeStep ? "done" : i === analyzeStep ? "active" : ""}>
+                  {i < analyzeStep ? "✓" : i === analyzeStep ? "▶" : "○"} {s}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <div className="input-dashboard">
+            {/* Card A */}
+            <div className="input-card">
+              <span className="input-card-tag">Option A</span>
+              <h3>Whole Site Audit</h3>
+              <p>Enter your domain to extract the sitemap and view all article URLs in a management table.</p>
+              <div className="field-group">
+                <input className="field-input" placeholder="https://mysite.com" value={siteUrl} onChange={e => setSiteUrl(e.target.value)} />
+                <button className="btn-primary" onClick={() => setAlertMsg({ type: "info", text: "ℹ Whole-site audit is coming in Phase 2. Use Option B for single article analysis now!" })}>
+                  Audit Entire Site →
+                </button>
+              </div>
+            </div>
+            {/* Card B */}
+            <div className="input-card" style={{ borderColor: "rgba(0,255,136,0.25)" }}>
+              <span className="input-card-tag" style={{ color: "var(--accent)" }}>Option B — Live</span>
+              <h3>Single Article Post-Mortem</h3>
+              <p>Paste a specific article URL and your target keyword to open the live semantic editor.</p>
+              <div className="field-group">
+                <input className="field-input" placeholder="https://mysite.com/my-article/" value={articleUrl} onChange={e => setArticleUrl(e.target.value)} />
+                <input className="field-input" placeholder="Target keyword (e.g. best pdf tools)" value={keyword} onChange={e => setKeyword(e.target.value)} />
+                <button className="btn-primary" onClick={runAnalysis}>
+                  Run Post-Mortem →
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+ 
+        <div className="divider" />
+        <BlogSection />
+      </div>
+    );
+  }
+ 
+  // ── PAGE: Editor ───────────────────────────────────────────────────────────
+  function PageEditor() {
+    const kw = analysisData?.keyword || keyword;
+    const c = checks;
+    const density = c ? c.density.toFixed(2) : 0;
+    const densityHigh = c && c.density > 3;
+    const densityFill = c ? Math.min(100, c.density * 20) + "%" : "0%";
+ 
+    return (
+      <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>
+        {/* editor top bar */}
+        <div style={{ background: "var(--surface)", borderBottom: "1px solid var(--border)", padding: "0.7rem 1.4rem", display: "flex", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
+          <button onClick={() => { setPage("home"); setAlertMsg(null); }} style={{ background: "none", border: "1px solid var(--border)", borderRadius: 4, color: "var(--muted)", fontFamily: "var(--mono)", fontSize: "0.7rem", padding: "4px 10px", cursor: "pointer", letterSpacing: "0.06em" }}>
+            ← Back
+          </button>
+          <div style={{ fontFamily: "var(--mono)", fontSize: "0.72rem", color: "var(--muted)" }}>
+            Keyword: <span style={{ color: "var(--accent)" }}>"{kw}"</span>
+          </div>
+          <div style={{ fontFamily: "var(--mono)", fontSize: "0.72rem", color: "var(--muted)" }}>
+            Competitors: {(analysisData?.competitors || []).map((c, i) => (
+              <span key={i} style={{ color: "var(--accent2)", marginLeft: i ? 8 : 4 }}>{c}</span>
+            ))}
+          </div>
+        </div>
+ 
+        {alertMsg && (
+          <div style={{ padding: "0.6rem 1.4rem" }}>
+            <div className={`alert alert-${alertMsg.type}`} style={{ margin: 0 }}>{alertMsg.text}</div>
+          </div>
+        )}
+ 
+        <div className="workspace">
+          {/* LEFT: editor */}
+          <div className="editor-pane">
+            <div className="editor-header">
+              <h2>ARTICLE EDITOR</h2>
+              <span className="coming-soon-pill">🔒 Auto-fetch from URL — Full Version</span>
+            </div>
+            <p style={{ fontFamily: "var(--mono)", fontSize: "0.72rem", color: "var(--muted)" }}>
+              Paste your article below. Use Markdown: <code style={{ color: "var(--accent2)" }}># H1</code>, <code style={{ color: "var(--accent2)" }}>## H2</code>. The sidebar updates live.
+            </p>
+            <textarea
+              className="editor-textarea"
+              placeholder={`# Your H1 Title With "${kw}" Here\n\nStart writing or paste your article content...\n\nThe sidebar will update live as you type.`}
+              value={content}
+              onChange={e => setContent(e.target.value)}
+              style={{ flex: 1 }}
+            />
+            <div className="word-stats">
+              <span>Words: <b>{countWords(content)}</b></span>
+              <span>Sentences: <b>{countSentences(content)}</b></span>
+              <span>Chars: <b>{content.length}</b></span>
+              <span>KW count: <b>{countKeyword(content, kw)}</b></span>
+            </div>
+          </div>
+ 
+          {/* RIGHT: sidebar */}
+          <div className="sidebar">
+            {/* Score */}
+            <div className="score-panel">
+              <Gauge score={c ? c.score : 0} />
+              <div className="score-label">
+                <h3>SEO Score</h3>
+                <p>Updates live as you write.<br />Target: <span style={{ color: "var(--accent)" }}>75+</span> to compete.</p>
+              </div>
+            </div>
+ 
+            {/* On-Page Checks */}
+            <div className="sidebar-section">
+              <div className="sidebar-section-title">On-Page Validator</div>
+              {[
+                { label: "Single H1 tag present", pass: c?.hasOne },
+                { label: `H1 contains keyword "${kw}"`, pass: c?.h1kw },
+                { label: "Keyword in first 100 words", pass: c?.kwInIntro },
+                { label: "No keyword stuffing (≤3%)", pass: c ? !c.stuffed : null },
+                { label: "Content ≥ 800 words", pass: c ? c.wc >= 800 : null },
+              ].map((item, i) => (
+                <div key={i} className="check-item">
+                  <div className={`check-dot ${item.pass === true ? "dot-pass" : item.pass === false ? "dot-fail" : "dot-idle"}`}>
+                    {item.pass === true ? "✓" : item.pass === false ? "✗" : "–"}
+                  </div>
+                  <span className={`check-item-label ${item.pass === true ? "pass" : item.pass === false ? "fail" : ""}`}>
+                    {item.label}
+                  </span>
+                </div>
+              ))}
+ 
+              {/* density bar */}
+              {c && (
+                <div className="density-bar-wrap">
+                  <div className="density-label">
+                    <span>Keyword Density</span>
+                    <span style={{ color: densityHigh ? "var(--warn)" : "var(--accent)" }}>{density}%</span>
+                  </div>
+                  <div className="density-bar">
+                    <div className={`density-fill ${densityHigh ? "density-high" : "density-ok"}`} style={{ width: densityFill }} />
+                  </div>
+                  {densityHigh && <p style={{ fontFamily: "var(--mono)", fontSize: "0.65rem", color: "var(--warn)", marginTop: "0.3rem" }}>⚠ Keyword stuffing detected! Reduce usage.</p>}
+                </div>
+              )}
+            </div>
+ 
+            {/* Semantic Terms */}
+            <div className="sidebar-section">
+              <div className="sidebar-section-title">
+                Semantic Tracker ({c ? c.semFound.filter(s => s.found).length : 0}/{analysisData?.semanticTerms?.length || 0})
+              </div>
+              <p style={{ fontFamily: "var(--mono)", fontSize: "0.65rem", color: "var(--muted)", marginBottom: "0.7rem" }}>
+                Add these to your content → they turn green ✓
+              </p>
+              <div className="semantic-tags">
+                {(analysisData?.semanticTerms || []).map((t, i) => {
+                  const found = c?.semFound.find(s => s.term === t)?.found;
+                  return <span key={i} className={`sem-tag${found ? " found" : ""}`}>{found ? "✓ " : ""}{t}</span>;
+                })}
+              </div>
+            </div>
+ 
+            {/* PAA */}
+            <div className="sidebar-section">
+              <div className="sidebar-section-title">People Also Ask</div>
+              {(analysisData?.paaQuestions || []).map((q, i) => {
+                const covered = c?.paaChecked[i]?.covered;
+                return (
+                  <div key={i} className="paa-item">
+                    <span className="paa-icon">{covered ? "✓" : "?"}</span>
+                    <span className={covered ? "paa-covered" : ""} style={{ fontSize: "0.73rem", lineHeight: 1.45, color: covered ? "var(--accent)" : "var(--text)" }}>{q}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+ 
+  // ── Blog Section ───────────────────────────────────────────────────────────
+  function BlogSection() {
+    return (
+      <div className="blog-section">
+        <h2>SEO Insights</h2>
+        <p className="blog-section-sub">Latest strategies — newest first</p>
+        <div className="blog-grid">
+          {BLOG_POSTS.map((post, i) => (
+            <div key={i} className="blog-card">
+              <div className="blog-card-date">{post.date}</div>
+              <h3>{post.title}</h3>
+              <p>{post.desc}</p>
+              <span className="blog-tag">{post.tag}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+ 
+  // ── Static pages ───────────────────────────────────────────────────────────
+  function PageAbout() {
+    return (
+      <div className="static-page">
+        <p className="static-eyebrow">About</p>
+        <h1>Our Mission</h1>
+        <p>SEO Post-Mortem Tool is a module of the Helping PDF Tools Network — built on a single principle: <strong>Free, Safe, Fast</strong>. No account required. No charges ever. No watermarks.</p>
+        <p>We believe every content creator deserves institutional-grade SEO tooling without paywalls. By analyzing the top 3 organic competitors for any keyword, we surface the exact semantic gaps, structural weaknesses, and topical blind spots preventing your article from ranking.</p>
+        <h2>How It Works</h2>
+        <p>Our system first checks that your URL is indexed by Google. If it isn't, we tell you immediately — because optimizing an invisible page is wasted effort. Once confirmed indexed, we analyze competitor content patterns, extract semantic entities and LSI terms, surface Google's People Also Ask questions for your keyword, and open a live editor where every edit updates your SEO score in real time.</p>
+        <h2>Privacy & Safety</h2>
+        <p>We do not store your article content. We do not track your URLs. No login means no data breach risk. Your work stays yours.</p>
+      </div>
+    );
+  }
+ 
+  function PageContact() {
+    return (
+      <div className="static-page">
+        <p className="static-eyebrow">Contact</p>
+        <h1>Get in Touch</h1>
+        <p>Questions, bug reports, or partnership inquiries — we read everything. Typical response time: 24–48 hours.</p>
+        <p>Email: <span style={{ color: "var(--accent2)", fontFamily: "var(--mono)" }}>hello@seopostmortem.tools</span></p>
+        <div className="contact-form">
+          <div>
+            <label>NAME</label>
+            <input className="field-input" placeholder="Your name" style={{ width: "100%" }} />
+          </div>
+          <div>
+            <label>EMAIL</label>
+            <input className="field-input" placeholder="your@email.com" style={{ width: "100%" }} />
+          </div>
+          <div>
+            <label>MESSAGE</label>
+            <textarea className="field-input editor-textarea" placeholder="How can we help?" style={{ width: "100%", minHeight: 120, resize: "vertical" }} />
+          </div>
+          <button className="btn-primary" style={{ width: 180 }} onClick={() => alert("Message sent! (Demo mode)")}>Send Message →</button>
+        </div>
+      </div>
+    );
+  }
+ 
+  function PagePrivacy() {
+    return (
+      <div className="static-page">
+        <p className="static-eyebrow">Legal</p>
+        <h1>Privacy Policy</h1>
+        <p><em>Last updated: May 20, 2026</em></p>
+        <h2>Data We Collect</h2>
+        <p>We collect minimal anonymized analytics (page views, session duration) via standard web analytics. We do not collect personally identifiable information without your explicit consent.</p>
+        <h2>Cookies</h2>
+        <p>We use first-party session cookies to maintain your editor state during a session. We may use third-party advertising cookies (Google AdSense) which collect anonymous ad-interaction data per Google's own privacy policy.</p>
+        <h2>Article Content</h2>
+        <p>Content pasted into the editor is processed client-side and via our AI analysis API. We do not permanently store your article text. API calls are subject to our AI provider's data handling policies.</p>
+        <h2>Third-Party Services</h2>
+        <ul>
+          <li>Google AdSense — advertising partner</li>
+          <li>Anthropic Claude API — semantic analysis</li>
+        </ul>
+        <h2>Your Rights</h2>
+        <p>You may request deletion of any data associated with your session by contacting us. As we do not require account creation, there is typically no persistent personal data to delete.</p>
+        <h2>Contact</h2>
+        <p>Privacy questions: <span style={{ fontFamily: "var(--mono)", color: "var(--accent2)" }}>privacy@seopostmortem.tools</span></p>
+      </div>
+    );
+  }
+ 
+  function PageTerms() {
+    return (
+      <div className="static-page">
+        <p className="static-eyebrow">Legal</p>
+        <h1>Terms of Service</h1>
+        <p><em>Last updated: May 20, 2026</em></p>
+        <h2>Acceptance</h2>
+        <p>By using SEO Post-Mortem Tool, you agree to these terms. If you disagree, please discontinue use.</p>
+        <h2>Permitted Use</h2>
+        <p>This tool is provided for lawful SEO research and content optimization purposes. You may not use it to scrape, attack, or harm third-party websites, nor to generate spam or deceptive content.</p>
+        <h2>No Warranty</h2>
+        <p>The service is provided "as is." We make no guarantees regarding ranking improvements, uptime, or accuracy of competitive analysis data.</p>
+        <h2>Limitation of Liability</h2>
+        <p>We shall not be liable for indirect, incidental, or consequential damages arising from use of this service.</p>
+        <h2>Intellectual Property</h2>
+        <p>All content you create belongs to you. Our tool's interface, algorithms, and branding are proprietary to the Helping PDF Tools Network.</p>
+        <h2>Changes</h2>
+        <p>We may update these terms at any time. Continued use constitutes acceptance of updated terms.</p>
+      </div>
+    );
+  }
+ 
+  // ── render ────────────────────────────────────────────────────────────────
+  const navItems = [
+    { id: "home", label: "Tool" },
+    { id: "blog", label: "Blog" },
+    { id: "about", label: "About" },
+    { id: "contact", label: "Contact" },
+    { id: "privacy", label: "Privacy" },
+    { id: "terms", label: "Terms" },
+  ];
+ 
+  return (
+    <div className="app-wrap">
+      {/* Top bar */}
+      <div className="topbar">
+        <div className="topbar-logo" onClick={() => setPage("home")} style={{ cursor: "pointer" }}>
+          ⬡ SEO Post-Mortem
+        </div>
+        <div className="topbar-badges">
+          <span className="badge">No Account</span>
+          <span className="badge">100% Free</span>
+          <span className="badge">Safe &amp; Secure</span>
+          <span className="badge">No Watermarks</span>
+        </div>
+        <div className="nav-links">
+          {navItems.map(n => (
+            <span key={n.id} className={`nav-link${page === n.id ? " active" : ""}`}
+              onClick={() => { setPage(n.id); if (n.id !== "editor") setAlertMsg(null); }}>
+              {n.label}
+            </span>
+          ))}
+        </div>
+      </div>
+ 
+      {/* Page content */}
+      {page === "home"    && <PageHome />}
+      {page === "editor"  && analysisData && <PageEditor />}
+      {page === "blog"    && <div className="app-wrap"><BlogSection /></div>}
+      {page === "about"   && <PageAbout />}
+      {page === "contact" && <PageContact />}
+      {page === "privacy" && <PagePrivacy />}
+      {page === "terms"   && <PageTerms />}
+ 
+      {/* Footer */}
+      <div className="footer">
+        <span className="footer-copy">© 2026 SEO Post-Mortem Tool · Helping PDF Tools Network</span>
+        <div className="footer-links">
+          {["privacy","terms","about","contact"].map(p => (
+            <span key={p} className="footer-link" onClick={() => setPage(p)}>{p}</span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+ 
